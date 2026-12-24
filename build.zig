@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_zon = @import("build.zig.zon");
 
 fn addUpstreamCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, flags: []const []const u8) void {
     // inkcpp/CMakeLists.txt
@@ -78,6 +79,9 @@ pub fn build(b: *std.Build) !void {
         ,
     ) orelse .static;
 
+    // CMakeLists.txt project(inkcpp VERSION 0.1.12)
+    const upstream_version = try comptime std.SemanticVersion.parse(build_zon.dependencies.inkcpp.version);
+
     const lib = b.addLibrary(.{
         .name = "inkcpp",
         .root_module = b.createModule(.{
@@ -87,6 +91,7 @@ pub fn build(b: *std.Build) !void {
             .sanitize_c = .off,
         }),
         .linkage = linkage,
+        .version = upstream_version,
     });
     switch (linkage) {
         .dynamic => {},
@@ -100,12 +105,6 @@ pub fn build(b: *std.Build) !void {
 
     // CMakeLists.txt CMAKE_CXX_STANDARD 17
     try cpp_flags.append(b.allocator, "-std=c++17");
-
-    // inkcpp_c/CMakeLists.txt
-    const MSVC = b.option(bool, "MSVC", "This archive is built with MSVC's default dynamic CRT (/MD in Release).") orelse false;
-    if (MSVC) {
-        try cpp_flags.appendSlice(b.allocator, &.{ "-fms-runtime-lib=dll", "-lmsvcrt", "-lvcruntime", "-lucrt", "-loldnames" });
-    }
 
     // inkcpp_c/CMakeLists.txt
     try cpp_flags.appendSlice(b.allocator, &.{ "-DINKCPP_BUILD_CLIB", "-DINKCPP_NO_EXCEPTIONS", "-DINKCPP_NO_RTTI" });
@@ -146,6 +145,7 @@ pub fn build(b: *std.Build) !void {
             .sanitize_c = .off,
         }),
         .linkage = linkage,
+        .version = upstream_version,
     });
     switch (linkage) {
         .dynamic => {},
@@ -176,7 +176,12 @@ pub fn build(b: *std.Build) !void {
             .sanitize_c = .off,
         }),
         .linkage = linkage,
+        .version = upstream_version,
     });
+    switch (linkage) {
+        .dynamic => {},
+        .static => {},
+    }
 
     addCompilerCSource(inkcpp_cl_exe.root_module, upstream, flags2);
 
