@@ -1,63 +1,36 @@
 const std = @import("std");
 
-fn addUpstreamCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, flags: [][]const u8) void {
+fn addUpstreamCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, flags: []const []const u8) void {
     // inkcpp/CMakeLists.txt
-    // source
     mod.addCSourceFiles(.{
         .root = upstream.path("inkcpp"),
         .flags = flags,
         .files = &.{
-            // "array.h",
             "choice.cpp",
             "functional.cpp",
-            // "functions.h",
             "functions.cpp",
-            // "globals_impl.h",
             "globals_impl.cpp",
-            // "output.h",
             "output.cpp",
-            // "platform.h",
-            // "runner_impl.h",
             "runner_impl.cpp",
-            // "simple_restorable_stack.h",
-            // "stack.h",
             "stack.cpp",
-            // "story_impl.h",
             "story_impl.cpp",
-            // "snapshot_impl.h",
             "snapshot_impl.cpp",
-            // "snapshot_interface.h",
             "story_ptr.cpp",
             "system.cpp",
-            // "value.h",
             "value.cpp",
-            // "tuple.hpp",
-            // "string_table.h",
             "string_table.cpp",
-            // "list_table.h",
             "list_table.cpp",
-            // "list_impl.h",
             "list_impl.cpp",
-            // "operations.h",
-            // "operation_bases.h",
-            // "list_operations.h",
             "list_operations.cpp",
-            // "container_operations.h",
             "container_operations.cpp",
-            // "numeric_operations.h",
             "numeric_operations.cpp",
-            // "string_operations.h",
             "string_operations.cpp",
             "string_operations.cpp",
             "numeric_operations.cpp",
-            // "hungarian_solver.h",
             "hungarian_solver.cpp",
-            // "casting.h",
-            // "executioner.h",
-            // "string_utils.h",
             "header.cpp",
-            // "random.h",
         },
+        .language = .cpp,
     });
     mod.addIncludePath(upstream.path("inkcpp/include"));
     mod.addIncludePath(upstream.path("shared/public"));
@@ -67,27 +40,29 @@ fn addUpstreamCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, f
         .root = upstream.path("inkcpp/collections"),
         .flags = flags,
         .files = &.{"restorable.cpp"},
+        .language = .cpp,
     });
-
-    // C wrapper
-    mod.addCSourceFiles(.{
-        .root = upstream.path("inkcpp_c"),
-        .flags = flags,
-        .files = &.{"inkcpp.cpp"},
-    });
-    mod.addIncludePath(upstream.path("inkcpp_c/include"));
 }
 
-fn createTest(b: *std.Build, name: []const u8, path: std.Build.LazyPath, import: *std.Build.Module, target: ?std.Build.ResolvedTarget, optimize: ?std.builtin.OptimizeMode, step: *std.Build.Step) !void {
-    var test_mod = b.addModule(name, .{
-        .root_source_file = path.path(b, try std.mem.join(b.allocator, "", &.{ name, ".zig" })),
-        .target = target,
-        .optimize = optimize,
+fn addCompilerCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, flags: []const []const u8) void {
+    addUpstreamCSource(mod, upstream, flags);
+    // inkcpp_compiler/CmakeLists.txt
+    mod.addCSourceFiles(.{
+        .root = upstream.path("inkcpp_compiler"),
+        .flags = flags,
+        .files = &.{
+            "compiler.cpp",
+            "binary_stream.cpp",
+            "json_compiler.cpp",
+            "emitter.cpp",
+            "reporter.cpp",
+            "binary_emitter.cpp",
+            "list_data.cpp",
+            "command.cpp",
+        },
+        .language = .cpp,
     });
-    test_mod.addImport("inkz", import);
-
-    const test_run = b.addRunArtifact(b.addTest(.{ .root_module = test_mod }));
-    step.dependOn(&test_run.step);
+    mod.addIncludePath(upstream.path("inkcpp_compiler/include"));
 }
 
 pub fn build(b: *std.Build) !void {
@@ -95,16 +70,33 @@ pub fn build(b: *std.Build) !void {
     const optimize = b.standardOptimizeOption(.{});
     const upstream = b.dependency("inkcpp", .{});
 
-    const mod = b.addModule("inkz", .{
-        .root_source_file = b.path("src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libcpp = true,
-        .sanitize_c = .off,
+    // https://github.com/allyourcodebase/SDL/blob/main/build.zig
+    const linkage = b.option(
+        std.builtin.LinkMode,
+        "linkage",
+        \\whether to build a static or dynamic library, defaults to static
+        ,
+    ) orelse .static;
+
+    const lib = b.addLibrary(.{
+        .name = "inkcpp",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libcpp = true,
+            .sanitize_c = .off,
+        }),
+        .linkage = linkage,
     });
+    switch (linkage) {
+        .dynamic => {},
+        .static => {},
+    }
 
     // cpp flags
     var cpp_flags: std.ArrayList([]const u8) = .empty;
+    defer cpp_flags.deinit(b.allocator);
+    defer for (cpp_flags.items) |flag| b.allocator.free(flag);
 
     // CMakeLists.txt CMAKE_CXX_STANDARD 17
     try cpp_flags.append(b.allocator, "-std=c++17");
@@ -116,7 +108,6 @@ pub fn build(b: *std.Build) !void {
     }
 
     // inkcpp_c/CMakeLists.txt
-    // target_compile_definitions(inkcpp_c PRIVATE INKCPP_BUILD_CLIB INKCPP_NO_EXCEPTIONS INKCPP_NO_RTTI)
     try cpp_flags.appendSlice(b.allocator, &.{ "-DINKCPP_BUILD_CLIB", "-DINKCPP_NO_EXCEPTIONS", "-DINKCPP_NO_RTTI" });
 
     // CMakeLists.txt
@@ -139,73 +130,60 @@ pub fn build(b: *std.Build) !void {
 
     // // inkcpp_c/include/inkcpp.h
     // try cpp_flags.append(b.allocator, "-D__cplusplus");
-    addUpstreamCSource(mod, upstream, cpp_flags.items);
+    const flags = try cpp_flags.toOwnedSlice(b.allocator);
+    defer b.allocator.free(flags);
+    addUpstreamCSource(lib.root_module, upstream, flags);
 
-    // https://ziggit.dev/t/addtranslatec-for-system-headers/9976/2
-    const files = b.addWriteFiles();
-    const translate_header = files.add("upstream-translateC.h",
-        \\#include "inkcpp.h"
-    );
-
-    const upstream_translate = b.addTranslateC(.{
-        .link_libc = true,
-        .target = target,
-        .optimize = optimize,
-        .root_source_file = translate_header,
-    });
-    upstream_translate.addIncludePath(upstream.path("inkcpp_c/include"));
-
-    mod.addImport("clib", upstream_translate.createModule());
+    // ---
 
     // Compiler
-    const inkcpp_cl_mod = b.addModule("inkcpp_cl", .{ .target = target, .link_libcpp = true, .sanitize_c = .off, .optimize = optimize });
+    const lib_compiler = b.addLibrary(.{
+        .name = "inkcpp_compiler",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libcpp = true,
+            .sanitize_c = .off,
+        }),
+        .linkage = linkage,
+    });
+    switch (linkage) {
+        .dynamic => {},
+        .static => {},
+    }
 
     // inkcpp_compiler/CmakeLists.txt
-    var cpp_flags_compiler = try cpp_flags.clone(b.allocator);
-    // try cpp_flags_compiler.append(b.allocator, "-DINK_EXPOSE_JSON");
-    try cpp_flags_compiler.append(b.allocator, "-DINK_ENABLE_STL");
+    try cpp_flags.append(b.allocator, "-DINK_EXPOSE_JSON");
+    // try cpp_flags.append(b.allocator, "-DINK_ENABLE_STL"); // May be required for compiler
 
     // Add source to the compiler
-    addUpstreamCSource(inkcpp_cl_mod, upstream, cpp_flags_compiler.items);
-
     // //https://stackoverflow.com/questions/58324230/undefined-reference-to-winmain-when-trying-to-use-wwinmain-c-mingw
-    // try cpp_flags_compiler.append(b.allocator, "-municode");
+    // try cpp_flags.append(b.allocator, "-municode");
+    const flags2 = try cpp_flags.toOwnedSlice(b.allocator);
+    defer b.allocator.free(flags2);
 
-    inkcpp_cl_mod.addCSourceFiles(.{
-        .root = upstream.path("inkcpp_compiler"),
-        .flags = cpp_flags_compiler.items,
-        .files = &.{
-            // inkcpp_compiler/CmakeLists.txt
-            "compiler.cpp",
-            // "binary_stream.h",
-            "binary_stream.cpp",
-            // "json.hpp",
-            // "json_compiler.h",
-            "json_compiler.cpp",
-            // "emitter.h",
-            "emitter.cpp",
-            // "reporter.h",
-            "reporter.cpp",
-            // "binary_emitter.h",
-            "binary_emitter.cpp",
-            // "list_data.h",
-            "list_data.cpp",
-            // "command_strings.h",
-            "command.cpp",
-        },
-    });
-    inkcpp_cl_mod.addIncludePath(upstream.path("inkcpp_compiler/include"));
+    addCompilerCSource(lib_compiler.root_module, upstream, flags2);
+
+    // ---
 
     // Comandline
-    inkcpp_cl_mod.addCSourceFiles(.{
-        .root = upstream.path("inkcpp_cl"),
-        .flags = cpp_flags_compiler.items,
-        .files = &.{ "inkcpp_cl.cpp", "test.cpp" },
-    });
-
     const inkcpp_cl_exe = b.addExecutable(.{
         .name = "inkcpp_cl",
-        .root_module = inkcpp_cl_mod,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libcpp = true,
+            .sanitize_c = .off,
+        }),
+        .linkage = linkage,
+    });
+
+    addCompilerCSource(inkcpp_cl_exe.root_module, upstream, flags2);
+
+    inkcpp_cl_exe.root_module.addCSourceFiles(.{
+        .root = upstream.path("inkcpp_cl"),
+        .flags = cpp_flags.items,
+        .files = &.{ "inkcpp_cl.cpp", "test.cpp" },
     });
 
     const inkcpp_cl_run = b.addRunArtifact(inkcpp_cl_exe);
@@ -223,26 +201,9 @@ pub fn build(b: *std.Build) !void {
     const inkfile_path = b.option([]const u8, "inkfile", "Path to .ink or .json");
     if (inkfile_path) |inkfile_path_| inkcpp_cl_run.addFileArg(.{ .cwd_relative = inkfile_path_ });
 
-    const inkcpp_cl_step = b.step("inkcl", "Compile ink files");
+    const inkcpp_cl_step = b.step("inkpp_cl", "Compile ink files");
     inkcpp_cl_step.dependOn(&inkcpp_cl_run.step);
 
-    // `zig build inkcl -- arg1 arg2 etc`
-    if (b.args) |args| {
-        inkcpp_cl_run.addArgs(args);
-    }
-
-    // tests
-    const test_step = b.step("test", "Run tests");
-
-    const mod_test_run = b.addRunArtifact(b.addTest(.{ .root_module = mod }));
-    test_step.dependOn(&mod_test_run.step);
-
-    const test_path = b.path("tests");
-    try createTest(b, "ExternalFunction", test_path, mod, target, optimize, test_step);
-    try createTest(b, "Globals", test_path, mod, target, optimize, test_step);
-    try createTest(b, "Lists", test_path, mod, target, optimize, test_step);
-    try createTest(b, "Observer", test_path, mod, target, optimize, test_step);
-    try createTest(b, "Snapshot", test_path, mod, target, optimize, test_step);
-    try createTest(b, "Tags", test_path, mod, target, optimize, test_step);
-    try createTest(b, "WhitespaceMode", test_path, mod, target, optimize, test_step);
+    // `zig build inkpp_cl -- arg1 arg2 etc`
+    inkcpp_cl_run.addPassthruArgs();
 }
