@@ -1,0 +1,13 @@
+.{
+    .name = .inkcpp_zig,
+    .version = "0.0.1",
+    .dependencies = .{
+        .inkcpp = .{
+            .url = "git+https://github.com/JBenda/inkcpp#a9251cf10b74d2f426c5713bfb5672cb7d25992a",
+            .hash = "N-V-__8AAEdIVwCp44BHUahYaafhvaTULvR_CwzC7FeiXXQN",
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0x3217cc0681048b72,
+}
