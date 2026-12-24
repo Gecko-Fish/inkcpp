@@ -1,5 +1,5 @@
 const std = @import("std");
-const build_zon = @import("build.zig.zon");
+const build_zon = @import("build.zig.zon"); // TODO may need to manually add version to zon on update
 
 fn addUpstreamCSource(mod: *std.Build.Module, upstream: *std.Build.Dependency, flags: []const []const u8) void {
     // inkcpp/CMakeLists.txt
@@ -70,14 +70,7 @@ pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const upstream = b.dependency("inkcpp", .{});
-
-    // https://github.com/allyourcodebase/SDL/blob/main/build.zig
-    const linkage = b.option(
-        std.builtin.LinkMode,
-        "linkage",
-        \\whether to build a static or dynamic library, defaults to static
-        ,
-    ) orelse .static;
+    const linkage = std.builtin.LinkMode.static;
 
     // CMakeLists.txt project(inkcpp VERSION 0.1.12)
     const upstream_version = try comptime std.SemanticVersion.parse(build_zon.dependencies.inkcpp.version);
@@ -93,10 +86,6 @@ pub fn build(b: *std.Build) !void {
         .linkage = linkage,
         .version = upstream_version,
     });
-    switch (linkage) {
-        .dynamic => {},
-        .static => {},
-    }
 
     // cpp flags
     var c_flags_arr: std.ArrayList([]const u8) = .empty;
@@ -135,6 +124,11 @@ pub fn build(b: *std.Build) !void {
 
     addUpstreamCSource(lib.root_module, upstream, c_flags);
 
+    b.installArtifact(lib);
+    lib.installHeadersDirectory(upstream.path("inkcpp/include"), "inkcpp", .{});
+    lib.installHeadersDirectory(upstream.path("shared/public"), "public", .{});
+    lib.installHeadersDirectory(upstream.path("shared/private"), "private", .{});
+
     // ---
 
     // Compiler
@@ -149,20 +143,22 @@ pub fn build(b: *std.Build) !void {
         .linkage = linkage,
         .version = upstream_version,
     });
-    switch (linkage) {
-        .dynamic => {},
-        .static => {},
-    }
 
     // inkcpp_compiler/CmakeLists.txt
-    try c_flags_arr.append(b.allocator, "-DINK_EXPOSE_JSON");
-    // try c_flags_arr.append(b.allocator, "-DINK_ENABLE_STL"); // May be required for compiler
+    // try c_flags_arr.append(b.allocator, "-DINK_EXPOSE_JSON");
 
     // Add source to the compiler
     // //https://stackoverflow.com/questions/58324230/undefined-reference-to-winmain-when-trying-to-use-wwinmain-c-mingw
     // try c_flags_arr.append(b.allocator, "-municode");
 
-    addCompilerCSource(lib_compiler.root_module, upstream, c_flags_arr.items);
+    const c_flags_compiler = try c_flags_arr.toOwnedSlice(b.allocator);
+    defer b.allocator.free(c_flags_compiler);
+    try c_flags_arr.appendSlice(b.allocator, c_flags_compiler);
+
+    addCompilerCSource(lib_compiler.root_module, upstream, c_flags_compiler);
+
+    b.installArtifact(lib_compiler);
+    lib_compiler.installHeadersDirectory(upstream.path("inkcpp_compiler/include"), "inkcpp_compiler", .{});
 
     // ---
 
@@ -178,22 +174,22 @@ pub fn build(b: *std.Build) !void {
         .linkage = linkage,
         .version = upstream_version,
     });
-    switch (linkage) {
-        .dynamic => {},
-        .static => {},
-    }
 
-    const c_flags_compiler = try c_flags_arr.toOwnedSlice(b.allocator);
-    defer b.allocator.free(c_flags_compiler);
-    try c_flags_arr.appendSlice(b.allocator, c_flags_compiler); // being consistent but not actually needed
+    try c_flags_arr.append(b.allocator, "-DINK_ENABLE_STL");
 
-    addCompilerCSource(inkcpp_cl_exe.root_module, upstream, c_flags_compiler);
+    const c_flags_cl = try c_flags_arr.toOwnedSlice(b.allocator);
+    defer b.allocator.free(c_flags_cl);
+    try c_flags_arr.appendSlice(b.allocator, c_flags_cl);
+
+    addCompilerCSource(inkcpp_cl_exe.root_module, upstream, c_flags_cl);
 
     inkcpp_cl_exe.root_module.addCSourceFiles(.{
         .root = upstream.path("inkcpp_cl"),
-        .flags = c_flags_compiler,
+        .flags = c_flags_cl,
         .files = &.{ "inkcpp_cl.cpp", "test.cpp" },
     });
+
+    b.installArtifact(inkcpp_cl_exe);
 
     const inkcpp_cl_run = b.addRunArtifact(inkcpp_cl_exe);
 
@@ -254,4 +250,7 @@ pub fn build(b: *std.Build) !void {
         .files = &.{"inkcpp.cpp"},
     });
     lib_c_bindings.root_module.addIncludePath(upstream.path("inkcpp_c/include"));
+
+    b.installArtifact(lib_c_bindings);
+    lib_c_bindings.installHeadersDirectory(upstream.path("inkcpp_c/include"), "inkcpp_c", .{});
 }
