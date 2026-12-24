@@ -1,5 +1,7 @@
 [inkcpp](https://github.com/JBenda/inkcpp.git) ported to the Zig build system.
 
+See [inkz](https://github.com/Gecko-Fish/inkz) for a Zig wrapper and example usage of using this build file.
+
 ### Features
 - inkcpp: The main library.
 - inkcpp_c: C bindings.
