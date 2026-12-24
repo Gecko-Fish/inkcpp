@@ -99,39 +99,41 @@ pub fn build(b: *std.Build) !void {
     }
 
     // cpp flags
-    var cpp_flags: std.ArrayList([]const u8) = .empty;
-    defer cpp_flags.deinit(b.allocator);
-    defer for (cpp_flags.items) |flag| b.allocator.free(flag);
+    var c_flags_arr: std.ArrayList([]const u8) = .empty;
+    defer c_flags_arr.deinit(b.allocator);
+    defer for (c_flags_arr.items) |flag| b.allocator.free(flag);
 
     // CMakeLists.txt CMAKE_CXX_STANDARD 17
-    try cpp_flags.append(b.allocator, "-std=c++17");
+    try c_flags_arr.append(b.allocator, "-std=c++17");
 
     // inkcpp_c/CMakeLists.txt
-    try cpp_flags.appendSlice(b.allocator, &.{ "-DINKCPP_BUILD_CLIB", "-DINKCPP_NO_EXCEPTIONS", "-DINKCPP_NO_RTTI" });
+    try c_flags_arr.appendSlice(b.allocator, &.{ "-DINKCPP_BUILD_CLIB", "-DINKCPP_NO_EXCEPTIONS", "-DINKCPP_NO_RTTI" });
 
     // CMakeLists.txt
     const INK_NO_STD = b.option(bool, "INK_NO_STD", "Disables the use of C(++) std libs.") orelse false;
     if (INK_NO_STD) {
-        try cpp_flags.append(b.allocator, "-DINKCPP_NO_STD");
+        try c_flags_arr.append(b.allocator, "-DINKCPP_NO_STD");
     }
     const INK_ENABLE_STL = b.option(bool, "INK_ENABLE_STL", "If `INK_ENABLE_STL` is defined then STL extensions are added such as stream operators and `std::string` support.") orelse false;
     if (INK_ENABLE_STL) {
-        try cpp_flags.append(b.allocator, "-DINK_ENABLE_STL");
+        try c_flags_arr.append(b.allocator, "-DINK_ENABLE_STL");
     }
     const INK_ENABLE_UNREAL = b.option(bool, "INK_ENABLE_UNREAL", "If `INK_ENABLE_UNREAL`, then FStrings, Delegates and other Unreal classes will be supported.") orelse false;
     if (INK_ENABLE_UNREAL) {
-        try cpp_flags.append(b.allocator, "-DINK_ENABLE_UNREAL");
+        try c_flags_arr.append(b.allocator, "-DINK_ENABLE_UNREAL");
     }
     const INK_ENABLE_CSTD = b.option(bool, "INK_ENABLE_CSTD", "Guarding lingering C standard library calls in the runtime") orelse false;
     if (INK_ENABLE_CSTD) {
-        try cpp_flags.append(b.allocator, "-DINK_ENABLE_CSTD");
+        try c_flags_arr.append(b.allocator, "-DINK_ENABLE_CSTD");
     }
 
     // // inkcpp_c/include/inkcpp.h
-    // try cpp_flags.append(b.allocator, "-D__cplusplus");
-    const flags = try cpp_flags.toOwnedSlice(b.allocator);
-    defer b.allocator.free(flags);
-    addUpstreamCSource(lib.root_module, upstream, flags);
+    // try c_flags.append(b.allocator, "-D__cplusplus");
+    const c_flags = try c_flags_arr.toOwnedSlice(b.allocator); // stash basic flags
+    defer b.allocator.free(c_flags);
+    try c_flags_arr.appendSlice(b.allocator, c_flags);
+
+    addUpstreamCSource(lib.root_module, upstream, c_flags);
 
     // ---
 
@@ -153,16 +155,14 @@ pub fn build(b: *std.Build) !void {
     }
 
     // inkcpp_compiler/CmakeLists.txt
-    try cpp_flags.append(b.allocator, "-DINK_EXPOSE_JSON");
-    // try cpp_flags.append(b.allocator, "-DINK_ENABLE_STL"); // May be required for compiler
+    try c_flags_arr.append(b.allocator, "-DINK_EXPOSE_JSON");
+    // try c_flags_arr.append(b.allocator, "-DINK_ENABLE_STL"); // May be required for compiler
 
     // Add source to the compiler
     // //https://stackoverflow.com/questions/58324230/undefined-reference-to-winmain-when-trying-to-use-wwinmain-c-mingw
-    // try cpp_flags.append(b.allocator, "-municode");
-    const flags2 = try cpp_flags.toOwnedSlice(b.allocator);
-    defer b.allocator.free(flags2);
+    // try c_flags_arr.append(b.allocator, "-municode");
 
-    addCompilerCSource(lib_compiler.root_module, upstream, flags2);
+    addCompilerCSource(lib_compiler.root_module, upstream, c_flags_arr.items);
 
     // ---
 
@@ -183,11 +183,15 @@ pub fn build(b: *std.Build) !void {
         .static => {},
     }
 
-    addCompilerCSource(inkcpp_cl_exe.root_module, upstream, flags2);
+    const c_flags_compiler = try c_flags_arr.toOwnedSlice(b.allocator);
+    defer b.allocator.free(c_flags_compiler);
+    try c_flags_arr.appendSlice(b.allocator, c_flags_compiler); // being consistent but not actually needed
+
+    addCompilerCSource(inkcpp_cl_exe.root_module, upstream, c_flags_compiler);
 
     inkcpp_cl_exe.root_module.addCSourceFiles(.{
         .root = upstream.path("inkcpp_cl"),
-        .flags = cpp_flags.items,
+        .flags = c_flags_compiler,
         .files = &.{ "inkcpp_cl.cpp", "test.cpp" },
     });
 
@@ -211,4 +215,43 @@ pub fn build(b: *std.Build) !void {
 
     // `zig build inkpp_cl -- arg1 arg2 etc`
     inkcpp_cl_run.addPassthruArgs();
+
+    // ---
+
+    // C bindings
+    const lib_c_bindings = b.addLibrary(.{
+        .name = "inkcpp_c",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libcpp = true,
+            .sanitize_c = .off,
+        }),
+        .linkage = linkage,
+        .version = upstream_version,
+    });
+
+    // reset and fill with basic flags
+    c_flags_arr.clearAndFree(b.allocator);
+    try c_flags_arr.appendSlice(b.allocator, c_flags);
+
+    // // inkcpp_c/include/inkcpp.h
+    // try c_flags_arr.append(b.allocator, "-D__cplusplus");
+
+    // inkcpp_c/CMakeLists.txt
+    const MSVC = b.option(bool, "MSVC", "This archive is built with MSVC's default dynamic CRT (/MD in Release).") orelse false;
+    if (MSVC) {
+        try c_flags_arr.appendSlice(b.allocator, &.{ "-fms-runtime-lib=dll", "-lmsvcrt", "-lvcruntime", "-lucrt", "-loldnames" });
+    }
+
+    const c_flags_c = try c_flags_arr.toOwnedSlice(b.allocator);
+    defer b.allocator.free(c_flags_c);
+
+    addUpstreamCSource(lib_c_bindings.root_module, upstream, c_flags_c);
+    lib_c_bindings.root_module.addCSourceFiles(.{
+        .root = upstream.path("inkcpp_c"),
+        .flags = c_flags_c,
+        .files = &.{"inkcpp.cpp"},
+    });
+    lib_c_bindings.root_module.addIncludePath(upstream.path("inkcpp_c/include"));
 }
