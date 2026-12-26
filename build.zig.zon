@@ -7,6 +7,11 @@
             .hash = "N-V-__8AAEdIVwCp44BHUahYaafhvaTULvR_CwzC7FeiXXQN",
             .version = "0.1.12",
         },
+        // On update Refer to inkcpp/inkcpp_python/pybind11 submodule for which checkout to use
+        .pybind11 = .{
+            .url = "git+https://github.com/pybind/pybind11#1b4990838904501de7110d27e96c0a4152029156",
+            .hash = "N-V-__8AAFCCNgACYCTujxHPRJRwCBOn3kC_YXnM0idCqlIx",
+        },
     },
     .minimum_zig_version = "0.17.1",
     .paths = .{
