@@ -17,14 +17,19 @@ Fetch as dependency:
 Using in build.zig:
 ```zig
 // Building inkcpp from dependency with args
-const upstream = b.dependency("inkcpp", .{ .INKCPP_C = true, .INKCPP_CL = true });
+const inkcpp = b.dependency("inkcpp", .{ .INKCPP_C = true, .INKCPP_CL = true });
 
 // Exposing the compiler cli
-const inkcpp_cl_exe = upstream.artifact("inkcpp_cl");
+const inkcpp_cl_exe = inkcpp.artifact("inkcpp_cl");
 const inkcpp_cl_run = b.addRunArtifact(inkcpp_cl_exe);
 inkcpp_cl_run.addPassthruArgs();
 
-// Exposing the c bindings (alternatively look into std.Build.addTranslateC())
-const inkcpp_c = upstream.artifact("inkcpp_c");
-root.addImport("c", inkcpp_c.root_module);
+// Exposing the c bindings (alternatively https://zig.guide/working-with-c/translate-c)
+const inkcpp_c = inkcpp.artifact("inkcpp_c");
+root.addImport("inkcpp_c", inkcpp_c.root_module);
+```
+
+Inside of root.zig (the root module that got the import):
+```
+const c = @import("inkcpp_c");
 ```
